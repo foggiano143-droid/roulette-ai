@@ -43,12 +43,15 @@ footer{max-width:760px;margin:auto;padding:0 18px 28px;color:var(--muted);font-s
 const fib=[1,2,3,5,8,13,21,34,55,89,144,233,377,610,987];
 const fmt=n=>new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(n);
 const colOf=n=>n===0?0:((n-1)%3)+1;
+const STORAGE_KEY='roulette-ai-session-v1';
 let state;
+function saveState(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){console.warn('Salvataggio locale non disponibile',e);}}
+function loadState(){try{const raw=localStorage.getItem(STORAGE_KEY);if(!raw)return fresh();const saved=JSON.parse(raw);if(!saved||!Array.isArray(saved.cols)||!Array.isArray(saved.history)||typeof saved.balance!=='number')return fresh();return saved;}catch(e){return fresh();}}
 function fresh(){return {balance:1000,start:1000,round:0,cols:[1,2,3].map(id=>({id,active:id===1,level:0,losses:0,wins:0})),history:[]}}
 function stake(c){return (fib[Math.min(c.level,fib.length-1)]||fib[fib.length-1])*.1}
 function play(n){
  const before=JSON.parse(JSON.stringify(state));let total=0,net=0,notes=[];
- const winCol=colOf(n);
+ const winCol=colOf(n),justWon=[];
  state.cols.filter(c=>c.active).forEach(c=>{
    const s=stake(c);total+=s;state.balance-=s;
    if(winCol===c.id){state.balance+=s*3;net+=s*2;c.wins++;c.level=0;c.losses=0;c.active=false;justWon.push(c.id);notes.push('C'+c.id+' vince');}
@@ -59,12 +62,13 @@ function play(n){
    const free=state.cols.find(c=>!c.active);if(free){free.active=true;free.level=0;free.losses=0;}
  }
  // Replace any winning column with the next free column when possible.
- const won=state.cols.filter(c=>!c.active && c.wins>0 && c.level===0);
+ const won=state.cols.filter(c=>justWon.includes(c.id));
  won.forEach(c=>{const free=state.cols.find(x=>!x.active&&x.id!==c.id&&x.wins===0);if(free){free.active=true;free.level=0;free.losses=0;}});
  state.round++;state.history.unshift({n,net,total,notes:notes.join(' · '),before});
  state.history=state.history.slice(0,100);render();
 }
 function render(){
+ saveState();
  document.getElementById('balance').textContent=fmt(state.balance);
  document.getElementById('round').textContent='Giro '+state.round;
  document.getElementById('spins').textContent=state.round;
@@ -80,7 +84,7 @@ function numberButtons(){
 document.getElementById('random').onclick=()=>play(Math.floor(Math.random()*37));
 document.getElementById('undo').onclick=()=>{if(state.history.length){const h=state.history.shift();state=h.before;render()}};
 document.getElementById('reset').onclick=()=>{if(confirm('Vuoi azzerare saldo e storico?')){state=fresh();render()}};
-numberButtons();state=fresh();render();
+numberButtons();state=loadState();render();
 if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
 </script>
 </body></html>
