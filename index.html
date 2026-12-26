@@ -36,7 +36,7 @@ footer{max-width:760px;margin:auto;padding:0 18px 28px;color:var(--muted);font-s
 <section class="card"><h2>Inserisci il numero uscito</h2><p class="note" style="margin-top:-5px">Tocca un numero da 0 a 36 oppure usa l'estrazione casuale.</p><div class="controls" id="numbers"></div><div class="actions"><button class="btn" id="random">Estrai numero casuale</button><button class="btn secondary" id="undo">Annulla ultimo</button></div></section>
 <section class="card"><h2>Statistiche della sessione</h2><div class="stats"><div class="stat"><b id="spins">0</b><span>Giri</span></div><div class="stat"><b id="profit">€ 0,00</b><span>Risultato</span></div><div class="stat"><b id="activeCount">1/3</b><span>Colonne attive</span></div></div></section>
 <section class="card"><h2>Ultimi risultati</h2><div class="history" id="history"><span class="note">Nessun giro registrato.</span></div><div class="actions"><button class="btn warn" id="reset">Azzera sessione</button></div></section>
-<section class="card"><h2>Regole attualmente simulate</h2><p class="note">Roulette europea (0–36). Le colonne sono indipendenti e usano la sequenza Fibonacci: 0,10 €, 0,20 €, 0,30 €, 0,50 €, 0,80 €… Ogni colonna attiva perde la propria puntata se esce un'altra colonna o lo zero; una vincita paga 2:1 netto e azzera la progressione della colonna vincente. Dopo due perdite consecutive della prima colonna viene attivata una seconda colonna. Una colonna vincente viene sostituita da una colonna libera, quando disponibile. Questa è una prima interpretazione operativa delle regole: la rotazione iniziale e i casi limite andranno confermati insieme.</p></section>
+<section class="card"><h2>Regole attualmente simulate</h2><p class="note">Roulette europea (0–36). Le colonne sono indipendenti e usano la sequenza Fibonacci: 0,10 €, 0,20 €, 0,30 €, 0,50 €, 0,80 €… Ogni colonna attiva perde la propria puntata se esce un'altra colonna o lo zero; una vincita paga 2:1 netto e azzera la progressione della colonna vincente. Dopo due perdite consecutive della prima colonna viene attivata una seconda colonna. Una colonna vincente viene sostituita da una colonna libera; la rotazione continua in ordine circolare e le colonne già vincitrici possono essere riattivate con puntata iniziale. Lo zero fa perdere le puntate attive senza rotazione.</p></section>
 </main>
 <footer>Solo simulazione con denaro virtuale. Nessun collegamento a casinò, conti o pagamenti. La progressione Fibonacci non predice gli esiti e non elimina il vantaggio matematico del banco.</footer>
 <script>
@@ -46,24 +46,54 @@ const colOf=n=>n===0?0:((n-1)%3)+1;
 const STORAGE_KEY='roulette-ai-session-v1';
 let state;
 function saveState(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch(e){console.warn('Salvataggio locale non disponibile',e);}}
-function loadState(){try{const raw=localStorage.getItem(STORAGE_KEY);if(!raw)return fresh();const saved=JSON.parse(raw);if(!saved||!Array.isArray(saved.cols)||!Array.isArray(saved.history)||typeof saved.balance!=='number')return fresh();return saved;}catch(e){return fresh();}}
 function fresh(){return {balance:1000,start:1000,round:0,cols:[1,2,3].map(id=>({id,active:id===1,level:0,losses:0,wins:0})),history:[]}}
+function loadState(){
+ try{
+  const raw=localStorage.getItem(STORAGE_KEY);
+  if(!raw)return fresh();
+  const saved=JSON.parse(raw);
+  if(!saved||!Array.isArray(saved.cols)||!Array.isArray(saved.history)||typeof saved.balance!=='number')return fresh();
+  // Ripara una sessione lasciata senza colonne attive dal vecchio algoritmo,
+  // mantenendo saldo, giro, progressioni e storico.
+  if(saved.cols.every(c=>!c.active)){
+   const lastWin=saved.history.find(h=>h.net>0);
+   const lastWinner=lastWin?colOf(lastWin.n):0;
+   const next=saved.cols.find(c=>c.id===(lastWinner%3)+1)||saved.cols[0];
+   next.active=true;next.level=0;next.losses=0;
+   if(saved.cols[0].losses>=2){
+    const second=saved.cols.find(c=>!c.active);
+    if(second){second.active=true;second.level=0;second.losses=0;}
+   }
+  }
+  return saved;
+ }catch(e){return fresh();}
+}
 function stake(c){return (fib[Math.min(c.level,fib.length-1)]||fib[fib.length-1])*.1}
+function activateNextFree(afterId){
+ for(let step=1;step<=3;step++){
+  const id=((afterId-1+step)%3)+1;
+  const c=state.cols.find(x=>x.id===id);
+  if(c&&!c.active){c.active=true;c.level=0;c.losses=0;return c;}
+ }
+ return null;
+}
 function play(n){
  const before=JSON.parse(JSON.stringify(state));let total=0,net=0,notes=[];
  const winCol=colOf(n),justWon=[];
  state.cols.filter(c=>c.active).forEach(c=>{
-   const s=stake(c);total+=s;state.balance-=s;
-   if(winCol===c.id){state.balance+=s*3;net+=s*2;c.wins++;c.level=0;c.losses=0;c.active=false;justWon.push(c.id);notes.push('C'+c.id+' vince');}
-   else{c.level=Math.min(c.level+1,fib.length-1);c.losses++;notes.push('C'+c.id+' perde');}
+  const s=stake(c);total+=s;state.balance-=s;
+  if(winCol===c.id){
+   state.balance+=s*3;net+=s*2;c.wins++;c.level=0;c.losses=0;c.active=false;justWon.push(c.id);notes.push('C'+c.id+' vince');
+  }else{
+   c.level=Math.min(c.level+1,fib.length-1);c.losses++;notes.push('C'+c.id+' perde');
+  }
  });
- // Keep one active initially; after two losses on C1, maintain two active columns.
- if(state.cols[0].losses>=2 && state.cols.filter(c=>c.active).length<2){
-   const free=state.cols.find(c=>!c.active);if(free){free.active=true;free.level=0;free.losses=0;}
+ // Lo zero è una perdita per tutte le colonne attive, ma non provoca rotazioni.
+ if(n!==0 && state.cols[0].losses>=2 && state.cols.filter(c=>c.active).length<2){
+  activateNextFree(1);
  }
- // Replace any winning column with the next free column when possible.
- const won=state.cols.filter(c=>justWon.includes(c.id));
- won.forEach(c=>{const free=state.cols.find(x=>!x.active&&x.id!==c.id&&x.wins===0);if(free){free.active=true;free.level=0;free.losses=0;}});
+ // Ogni vincitrice viene sostituita dalla successiva colonna libera in ordine circolare.
+ justWon.forEach(id=>{activateNextFree(id);});
  state.round++;state.history.unshift({n,net,total,notes:notes.join(' · '),before});
  state.history=state.history.slice(0,100);render();
 }
