@@ -24,6 +24,7 @@ h2{font-size:16px;margin:0 0 12px}.cols{display:grid;grid-template-columns:repea
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btn{border:0;border-radius:11px;padding:12px 15px;font-weight:700;font-size:14px;background:var(--green);color:white;flex:1}.btn.secondary{background:#31415a}.btn.warn{background:#78434b}
 .note{font-size:12px;line-height:1.5;color:var(--muted)}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:var(--panel2);border-radius:12px;padding:10px}.stat b{display:block;font-size:18px}.stat span{font-size:11px;color:var(--muted)}
 .history{max-height:180px;overflow:auto;display:flex;flex-wrap:wrap;gap:6px}.chip{padding:6px 9px;border-radius:8px;font-size:12px;background:#27364c}.chip.win{background:#155c45}.chip.loss{background:#64353e}
+#saveStatus{min-height:16px;margin-top:8px;color:var(--muted);font-size:11px}
 footer{max-width:760px;margin:auto;padding:0 18px 28px;color:var(--muted);font-size:11px;line-height:1.5}
 @media(min-width:620px){main{padding-left:18px;padding-right:18px}.controls{grid-template-columns:repeat(12,1fr)}}
 </style>
@@ -33,114 +34,153 @@ footer{max-width:760px;margin:auto;padding:0 18px 28px;color:var(--muted);font-s
 <main>
 <section class="card balance"><div><div class="eyebrow">Saldo virtuale</div><div class="money" id="balance">€ 1.000,00</div></div><div class="pill" id="round">Giro 0</div></section>
 <section class="card"><h2>Stato delle colonne</h2><div class="cols" id="columns"></div></section>
-<section class="card"><h2>Inserisci il numero uscito</h2><p class="note" style="margin-top:-5px">Tocca un numero da 0 a 36 oppure usa l'estrazione casuale.</p><div class="controls" id="numbers"></div><div class="actions"><button class="btn" id="random">Estrai numero casuale</button><button class="btn secondary" id="undo">Annulla ultimo</button></div></section>
+<section class="card"><h2>Inserisci il numero uscito</h2><p class="note" style="margin-top:-5px">Tocca un numero da 0 a 36 oppure usa l'estrazione casuale.</p><div class="controls" id="numbers"></div><div class="actions"><button class="btn" id="random">Estrai numero casuale</button><button class="btn secondary" id="undo">Annulla ultimo</button></div><div id="saveStatus" aria-live="polite"></div></section>
 <section class="card"><h2>Statistiche della sessione</h2><div class="stats"><div class="stat"><b id="spins">0</b><span>Giri</span></div><div class="stat"><b id="profit">€ 0,00</b><span>Risultato</span></div><div class="stat"><b id="activeCount">1/3</b><span>Colonne attive</span></div></div></section>
 <section class="card"><h2>Ultimi risultati</h2><div class="history" id="history"><span class="note">Nessun giro registrato.</span></div><div class="actions"><button class="btn warn" id="reset">Azzera sessione</button></div></section>
-<section class="card"><h2>Regole attualmente simulate</h2><p class="note">Roulette europea (0–36). Le colonne sono indipendenti e usano la sequenza Fibonacci: 0,10 €, 0,20 €, 0,30 €, 0,50 €, 0,80 €… Ogni colonna attiva perde la propria puntata se esce un'altra colonna o lo zero; una vincita paga 2:1 netto e azzera la progressione della colonna vincente. Dopo due perdite consecutive della prima colonna viene attivata una seconda colonna. Una colonna vincente viene sostituita da una colonna libera; la rotazione continua in ordine circolare e le colonne già vincitrici possono essere riattivate con puntata iniziale. Lo zero fa perdere le puntate attive senza rotazione.</p></section>
+<section class="card"><h2>Regole simulate</h2><p class="note">Roulette europea (0–36). Le colonne sono indipendenti e usano Fibonacci: 0,10 €, 0,20 €, 0,30 €, 0,50 €, 0,80 €… Ogni colonna attiva perde la propria puntata se esce un'altra colonna o lo zero; una vincita paga 2:1 netto e azzera la progressione della colonna vincente. Si parte con la prima colonna; dopo due perdite consecutive della prima si passa a due colonne attive. Quando una colonna vince viene sostituita da una colonna libera. Lo zero conta come perdita e non produce una rotazione per vincita.</p></section>
 </main>
 <footer>Solo simulazione con denaro virtuale. Nessun collegamento a casinò, conti o pagamenti. La progressione Fibonacci non predice gli esiti e non elimina il vantaggio matematico del banco.</footer>
 <script>
+'use strict';
 const fib=[1,2,3,5,8,13,21,34,55,89,144,233,377,610,987];
 const fmt=n=>new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(n);
 const colOf=n=>n===0?0:((n-1)%3)+1;
 const STORAGE_KEY='roulette-ai-session-v1';
 let state;
-function saveState(){try{const compact={...state,cols:state.cols.map(c=>({...c})),history:state.history.slice(0,100).map(h=>({n:h.n,net:h.net,total:h.total,notes:h.notes,before:h.before?{balance:h.before.balance,start:h.before.start,round:h.before.round,cols:h.before.cols.map(c=>({...c}))}:null}))};localStorage.setItem(STORAGE_KEY,JSON.stringify(compact));}catch(e){console.warn('Salvataggio locale non disponibile',e);}}
-function fresh(){return {balance:1000,start:1000,round:0,cols:[1,2,3].map(id=>({id,active:id===1,level:0,losses:0,wins:0})),history:[]}}
-function loadState(){
- try{
-  const raw=localStorage.getItem(STORAGE_KEY);
-  if(!raw)return fresh();
-  const saved=JSON.parse(raw);
-  if(!saved||!Array.isArray(saved.cols)||!Array.isArray(saved.history)||typeof saved.balance!=='number')return fresh();
-  // Migrazione: elimina gli snapshot annidati della vecchia versione,
-  // che facevano crescere enormemente il salvataggio a ogni giro.
-  saved.history=saved.history.slice(0,100).map(h=>({
-   n:Number(h.n)||0,
-   net:Number(h.net)||0,
-   total:Number(h.total)||0,
-   notes:String(h.notes||''),
-   before:h.before&&typeof h.before.balance==='number'?{
-    balance:h.before.balance,start:Number(h.before.start)||1000,
-    round:Number(h.before.round)||0,
-    cols:Array.isArray(h.before.cols)?h.before.cols.map(c=>({...c})):[]
-   }:null
-  }));
-  if(typeof saved.start!=='number')saved.start=1000;
-  if(typeof saved.round!=='number')saved.round=saved.history.length;
-  // Recupero di una sessione lasciata senza colonne attive.
-  if(saved.cols.every(c=>!c.active)){
-   const next=saved.cols.find(c=>c.id===1)||saved.cols[0];
-   next.active=true;next.level=0;next.losses=0;
-   if(saved.cols[0].losses>=2){
-    const second=saved.cols.find(c=>!c.active);
-    if(second){second.active=true;second.level=0;second.losses=0;}
-   }
-  }
-  return saved;
- }catch(e){console.warn('Sessione precedente non leggibile',e);return fresh();}
+
+function fresh(){
+  return {balance:1000,start:1000,round:0,dualMode:false,nextId:2,
+    cols:[1,2,3].map(id=>({id,active:id===1,level:0,losses:0,wins:0})),history:[]};
 }
-function stake(c){return (fib[Math.min(c.level,fib.length-1)]||fib[fib.length-1])*.1}
-function activateNextFree(afterId){
- for(let step=1;step<=3;step++){
-  const id=((afterId-1+step)%3)+1;
-  const c=state.cols.find(x=>x.id===id);
-  if(c&&!c.active){c.active=true;c.level=0;c.losses=0;return c;}
- }
- return null;
+function cleanCols(cols){
+  return [1,2,3].map(id=>{
+    const c=Array.isArray(cols)?cols.find(x=>x&&Number(x.id)===id):null;
+    return {id,active:!!(c&&c.active),level:Number.isFinite(c?.level)?Math.max(0,Math.min(fib.length-1,c.level)):0,
+      losses:Number.isFinite(c?.losses)?Math.max(0,c.losses):0,wins:Number.isFinite(c?.wins)?Math.max(0,c.wins):0};
+  });
+}
+// Snapshot piccolo e non ricorsivo: non contiene mai lo storico.
+function snapshot(s){
+  return {balance:s.balance,start:s.start,round:s.round,dualMode:!!s.dualMode,nextId:s.nextId||1,cols:cleanCols(s.cols)};
+}
+function loadState(){
+  try{
+    const raw=localStorage.getItem(STORAGE_KEY);
+    if(!raw)return fresh();
+    const saved=JSON.parse(raw);
+    if(!saved||!Array.isArray(saved.cols)||typeof saved.balance!=='number')return fresh();
+    const restored=fresh();
+    restored.balance=saved.balance;
+    restored.start=typeof saved.start==='number'?saved.start:1000;
+    restored.round=Number.isFinite(saved.round)?saved.round:0;
+    restored.cols=cleanCols(saved.cols);
+    restored.dualMode=typeof saved.dualMode==='boolean'?saved.dualMode:
+      (restored.cols.filter(c=>c.active).length>=2 || restored.cols[0].losses>=2);
+    restored.nextId=Number.isInteger(saved.nextId)&&saved.nextId>=1&&saved.nextId<=3?saved.nextId:1;
+    // Migra anche lo storico della vecchia versione eliminando gli snapshot annidati.
+    restored.history=Array.isArray(saved.history)?saved.history.slice(0,100).map(h=>({
+      n:Number.isInteger(h.n)?h.n:null,net:Number.isFinite(h.net)?h.net:0,total:Number.isFinite(h.total)?h.total:0,
+      notes:typeof h.notes==='string'?h.notes:'',
+      before:h.before&&typeof h.before==='object'?snapshot(h.before):null
+    })).filter(h=>h.n!==null):[];
+    return restored;
+  }catch(e){
+    return fresh();
+  }
+}
+function saveState(){
+  try{
+    // Seconda protezione: serializza solo gli ultimi 100 giri e snapshot piatti.
+    const data={balance:state.balance,start:state.start,round:state.round,dualMode:state.dualMode,nextId:state.nextId,
+      cols:cleanCols(state.cols),history:state.history.slice(0,100).map(h=>({
+        n:h.n,net:h.net,total:h.total,notes:h.notes,before:h.before?snapshot(h.before):null
+      }))};
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+    document.getElementById('saveStatus').textContent='Salvataggio locale attivo';
+    return true;
+  }catch(e){
+    document.getElementById('saveStatus').textContent='Attenzione: salvataggio non riuscito. Libera spazio nel browser prima di continuare.';
+    console.error('Salvataggio locale non riuscito',e);
+    return false;
+  }
+}
+function stake(c){return fib[Math.min(c.level,fib.length-1)]*.1;}
+function activateNext(afterId){
+  for(let step=0;step<3;step++){
+    const id=((afterId-1+step+1)%3)+1;
+    const c=state.cols[id-1];
+    if(!c.active){
+      c.active=true;c.level=0;c.losses=0;
+      state.nextId=(id%3)+1;
+      return true;
+    }
+  }
+  return false;
 }
 function play(n){
- const before={balance:state.balance,start:state.start,round:state.round,cols:state.cols.map(c=>({...c}))};
- let total=0,net=0,notes=[];
- const winCol=colOf(n);
- state.cols.filter(c=>c.active).forEach(c=>{
-  const s=stake(c);total+=s;state.balance-=s;
-  if(winCol===c.id){
-   state.balance+=s*3;net+=s*2;c.wins++;c.level=0;c.losses=0;c.active=false;
-   notes.push('C'+c.id+' vince');
-  }else{
-   c.level=Math.min(c.level+1,fib.length-1);c.losses++;
-   notes.push('C'+c.id+' perde');
+  if(!Number.isInteger(n)||n<0||n>36)return;
+  const before=snapshot(state);
+  let total=0,net=0;
+  const wonIds=[];
+  state.cols.filter(c=>c.active).forEach(c=>{
+    const s=stake(c);total+=s;state.balance-=s;
+    if(colOf(n)===c.id){
+      state.balance+=s*3;net+=s*2;c.wins++;c.level=0;c.losses=0;c.active=false;wonIds.push(c.id);
+    }else{
+      c.level=Math.min(c.level+1,fib.length-1);c.losses++;
+    }
+  });
+  // Il passaggio alla modalità a due colonne resta attivo anche dopo una vincita della C1.
+  if(state.cols[0].losses>=2)state.dualMode=true;
+  const target=state.dualMode?2:1;
+  // Rimpiazza le colonne vincenti in ordine ciclico, senza mai superare il numero previsto.
+  if(wonIds.length){
+    wonIds.forEach(id=>{if(state.cols.filter(c=>c.active).length<target)activateNext(id);});
   }
- });
- // Lo zero è una perdita per tutte le colonne attive: nessuna rotazione o sostituzione.
- if(n!==0){
-  // La seconda colonna entra dopo due perdite consecutive della colonna 1.
-  const targetCount=state.cols[0].losses>=2 ? 2 : 1;
-  // Dopo ogni vincita, rimpiazza la colonna ferma con una libera.
-  // Il numero finale di colonne attive non supera mai il target (1 in avvio, poi 2).
-  while(state.cols.filter(c=>c.active).length<targetCount){
-   let lastWinner=0;
-   const lastWin=notes.filter(x=>x.endsWith('vince')).pop();
-   if(lastWin)lastWinner=Number(lastWin.match(/C(\d+)/)?.[1]||0);
-   const refId=lastWinner || state.cols.find(c=>c.active)?.id || 1;
-   const added=activateNextFree(refId);
-   if(!added)break;
-   notes.push('C'+added.id+' attivata');
+  // Se la soglia delle due perdite è stata raggiunta, avvia la seconda colonna.
+  while(state.cols.filter(c=>c.active).length<target){
+    const active=state.cols.find(c=>c.active);
+    const ref=wonIds.length?wonIds[wonIds.length-1]:(active?active.id:3);
+    if(!activateNext(ref))break;
   }
- }
- state.round++;
- state.history.unshift({n,net,total,notes:notes.join(' · '),before});
- state.history=state.history.slice(0,100);render();
+  state.round++;
+  state.history.unshift({n,net,total,notes:wonIds.length?'C'+wonIds.join(' e C')+' vince':'Giro registrato',before});
+  state.history=state.history.slice(0,100);
+  render();
 }
 function render(){
- saveState();
- document.getElementById('balance').textContent=fmt(state.balance);
- document.getElementById('round').textContent='Giro '+state.round;
- document.getElementById('spins').textContent=state.round;
- document.getElementById('profit').textContent=fmt(state.balance-state.start);
- document.getElementById('activeCount').textContent=state.cols.filter(c=>c.active).length+'/3';
- document.getElementById('columns').innerHTML=state.cols.map(c=>`<div class="col ${c.active?'active':''}"><h3>Colonna ${c.id}</h3><div class="status">${c.active?'ATTIVA':'IN ATTESA'}</div><div class="stake">${c.active?fmt(stake(c)):'—'}</div><div class="small">Livello ${c.level+1} · Perdite ${c.losses}</div></div>`).join('');
- document.getElementById('history').innerHTML=state.history.length?state.history.map(h=>`<span class="chip ${h.net>0?'win':h.net<0?'loss':''}">${h.n} · ${h.net>0?'+':''}${fmt(h.net)}</span>`).join(''):'<span class="note">Nessun giro registrato.</span>';
+  saveState();
+  document.getElementById('balance').textContent=fmt(state.balance);
+  document.getElementById('round').textContent='Giro '+state.round;
+  document.getElementById('spins').textContent=state.round;
+  document.getElementById('profit').textContent=fmt(state.balance-state.start);
+  document.getElementById('activeCount').textContent=state.cols.filter(c=>c.active).length+'/3';
+  document.getElementById('columns').innerHTML=state.cols.map(c=>`<div class="col ${c.active?'active':''}"><h3>Colonna ${c.id}</h3><div class="status">${c.active?'ATTIVA':'IN ATTESA'}</div><div class="stake">${c.active?fmt(stake(c)):'—'}</div><div class="small">Livello ${c.level+1} · Perdite ${c.losses}</div></div>`).join('');
+  document.getElementById('history').innerHTML=state.history.length?state.history.map(h=>`<span class="chip ${h.net>0?'win':h.net<0?'loss':''}">${h.n} · ${h.net>0?'+':''}${fmt(h.net)}</span>`).join(''):'<span class="note">Nessun giro registrato.</span>';
 }
 function numberButtons(){
- const el=document.getElementById('numbers');
- for(let n=0;n<=36;n++){const b=document.createElement('button');b.className='num '+(n===0?'zero':([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36].includes(n)?'red':'black'));b.textContent=n;b.onclick=()=>play(n);el.appendChild(b)}
+  const el=document.getElementById('numbers');
+  for(let n=0;n<=36;n++){
+    const b=document.createElement('button');
+    b.className='num '+(n===0?'zero':([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36].includes(n)?'red':'black'));
+    b.textContent=n;b.onclick=()=>play(n);el.appendChild(b);
+  }
 }
 document.getElementById('random').onclick=()=>play(Math.floor(Math.random()*37));
-document.getElementById('undo').onclick=()=>{if(state.history.length){const h=state.history.shift();if(h.before){state.balance=h.before.balance;state.start=h.before.start;state.round=h.before.round;state.cols=h.before.cols.map(c=>({...c}));}else{state.round=Math.max(0,state.round-1);}render()}};
-document.getElementById('reset').onclick=()=>{if(confirm('Vuoi azzerare saldo e storico?')){state=fresh();render()}};
-numberButtons();state=loadState();render();
-if('serviceWorker' in navigator && location.protocol.startsWith('http'))navigator.serviceWorker.register('./sw.js').catch(()=>{});
+document.getElementById('undo').onclick=()=>{
+  if(!state.history.length)return;
+  const h=state.history.shift();
+  if(h.before){state={...snapshot(h.before),history:state.history};render();}
+};
+document.getElementById('reset').onclick=()=>{
+  if(confirm('Vuoi azzerare saldo e storico?')){state=fresh();render();}
+};
+numberButtons();
+state=loadState();
+render();
+if('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Service worker non registrato',e));
+}
 </script>
-</body></html>
+</body>
+</html>
