@@ -1,0 +1,11 @@
+ROULETTE AI - PWA MVP
+
+Contenuto:
+- index.html: simulatore mobile
+- manifest.webmanifest: configurazione installazione PWA
+- sw.js: cache offline
+- icone PNG/SVG
+
+IMPORTANTE:
+Questa cartella contiene i file sorgente. Per installare una vera PWA, i file devono essere pubblicati su un indirizzo HTTPS. Aprire index.html direttamente dal file manager consente di provare l'interfaccia, ma non abilita l'installazione PWA completa/offline.
+Il prototipo è solo simulazione con denaro virtuale. Le regole di rotazione sono una prima interpretazione e vanno confermate prima di considerare definitiva la logica.
